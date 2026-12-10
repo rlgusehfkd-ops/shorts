@@ -40,7 +40,9 @@
     <summary>⚙️ 설정 (API 키)</summary>
     <label>Gemini API 키 (필수)</label>
     <input type="password" id="geminiKey" placeholder="AIza...">
-    <label>Pexels API 키 (배경 영상, 없으면 단색 배경)</label>
+    <label>Pixabay API 키 (배경 영상, 없으면 단색 배경)</label>
+    <input type="password" id="pixabayKey" placeholder="Pixabay 키">
+    <label>Pexels API 키 (선택, 이미 있는 경우만)</label>
     <input type="password" id="pexelsKey" placeholder="Pexels 키">
     <button class="sec" id="saveKeys">저장</button>
     <button class="sec" id="btnModels">🔄 사용 모델 다시 찾기</button>
@@ -48,7 +50,8 @@
     <div class="hint">
       키는 이 폰의 브라우저에만 저장됩니다.<br>
       Gemini 키: <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a><br>
-      Pexels 키: <a href="https://www.pexels.com/api/" target="_blank">pexels.com/api</a>
+      Pixabay 키: <a href="https://pixabay.com/api/docs/" target="_blank">pixabay.com/api/docs</a> (로그인 후 페이지의 key 항목)<br>
+      배경 영상 출처: Pixabay / Pexels
     </div>
   </details>
 </div>
@@ -121,6 +124,7 @@ let resultBlob = null, resultExt = 'webm';
 // ---------- 설정 ----------
 $('geminiKey').value = localStorage.getItem('geminiKey') || '';
 $('pexelsKey').value = localStorage.getItem('pexelsKey') || '';
+$('pixabayKey').value = localStorage.getItem('pixabayKey') || '';
 if (!$('geminiKey').value) $('settings').open = true;
 function showModels() {
   const t = localStorage.getItem('textModel'), s = localStorage.getItem('ttsModel');
@@ -138,6 +142,7 @@ async function findModels() {
 $('saveKeys').onclick = async () => {
   localStorage.setItem('geminiKey', $('geminiKey').value.trim());
   localStorage.setItem('pexelsKey', $('pexelsKey').value.trim());
+  localStorage.setItem('pixabayKey', $('pixabayKey').value.trim());
   localStorage.removeItem('textModel'); localStorage.removeItem('ttsModel');
   setStatus('키가 저장되었습니다.');
   if ($('geminiKey').value.trim()) await findModels();
@@ -352,8 +357,39 @@ async function tts(ac, text, voice, onWait) {
 
 // ---------- Pexels ----------
 async function fetchBackground(keyword) {
+  if (!keyword) return null;
+  return (await fetchPixabay(keyword)) || (await fetchPexels(keyword));
+}
+
+// Pixabay: 세로 영상이 적어서 가로 영상을 가운데 기준으로 잘라 씀
+const pixabayCache = {};
+async function fetchPixabay(keyword) {
+  const key = localStorage.getItem('pixabayKey');
+  if (!key) return null;
+  try {
+    let hits = pixabayCache[keyword];
+    if (!hits) {
+      const res = await fetch(`https://pixabay.com/api/videos/?key=${encodeURIComponent(key)}&q=${encodeURIComponent(keyword.slice(0, 100))}&safesearch=true&per_page=10`);
+      if (!res.ok) return null;
+      hits = (await res.json()).hits || [];
+      pixabayCache[keyword] = hits;
+    }
+    if (!hits.length) return null;
+    // 세로 영상이 있으면 우선
+    const vert = hits.filter(h => h.videos?.medium?.height > h.videos?.medium?.width);
+    const pool = (vert.length ? vert : hits).slice(0, 4);
+    const h = pool[Math.floor(Math.random() * pool.length)];
+    const f = [h.videos.medium, h.videos.small, h.videos.large].find(v => v && v.url);
+    if (!f) return null;
+    const vr = await fetch(f.url);
+    if (!vr.ok) return null;
+    return URL.createObjectURL(await vr.blob());
+  } catch (e) { return null; }
+}
+
+async function fetchPexels(keyword) {
   const key = localStorage.getItem('pexelsKey');
-  if (!key || !keyword) return null;
+  if (!key) return null;
   try {
     const res = await fetch(`https://api.pexels.com/videos/search?query=${encodeURIComponent(keyword)}&orientation=portrait&size=medium&per_page=6`,
       { headers: { Authorization: key } });
